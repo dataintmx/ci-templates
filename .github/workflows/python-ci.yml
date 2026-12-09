@@ -231,7 +231,7 @@ jobs:
           npx --yes jscpd@4.0.5 "${paths[@]}" \
             --reporters json --output quality --min-tokens 50 --min-lines 5 \
             --ignore "**/tests/**,**/migrations/**,**/node_modules/**,**/.venv/**,**/alembic/**" || true
-          pipx run --spec "ruff>=0.8" ruff check --select C90,PLR,SIM,B,RET --output-format json --exit-zero "${paths[@]}" > quality/ruff-smells.json
+          pipx run --spec "ruff>=0.8" ruff check --select C90,PLR,SIM,B,RET --ignore B008 --output-format json --exit-zero "${paths[@]}" > quality/ruff-smells.json
           python3 - <<'PY'
           import json
 
