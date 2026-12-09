@@ -105,7 +105,7 @@ jobs:
       - name: Install all dependencies from the lock
         run: |
           groups=""
-          if grep -q '^\[tool.poetry.group.dev' pyproject.toml; then groups="--with dev"; fi
+          if grep -q '^\[tool.poetry.group.dev.dependencies\]' pyproject.toml; then groups="--with dev"; fi
           # shellcheck disable=SC2086
           poetry install --sync $groups --no-root
 
