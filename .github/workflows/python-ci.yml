@@ -22,6 +22,14 @@ on:
         description: Database of the ephemeral Postgres
         type: string
         default: test
+      postgres-image:
+        description: Image of the ephemeral Postgres (e.g. postgis/postgis:15-3.4)
+        type: string
+        default: postgres:16
+      postgres-extra-dbs:
+        description: Additional databases to create, comma-separated
+        type: string
+        default: ""
       test-path:
         type: string
         default: tests
@@ -44,6 +52,10 @@ on:
         description: Additional pip packages for the tests, space-separated
         type: string
         default: ""
+      pre-test-command:
+        description: Shell command run from the repo root right before pytest, with test-env exported
+        type: string
+        default: ""
       lint-blocking:
         description: When false, ruff and mypy are informational (continue-on-error)
         type: boolean
@@ -60,6 +72,8 @@ jobs:
       PG_USER: ${{ inputs.postgres-user }}
       PG_PASSWORD: ${{ inputs.postgres-password }}
       PG_DB: ${{ inputs.postgres-db }}
+      PG_IMAGE: ${{ inputs.postgres-image }}
+      PG_EXTRA_DBS: ${{ inputs.postgres-extra-dbs }}
       REDIS_URL: redis://localhost:6379/0
     steps:
       - uses: actions/checkout@v4
@@ -84,7 +98,11 @@ jobs:
           poetry install --sync --only main --no-root
 
       - name: Install all dependencies from the lock
-        run: poetry install --sync --with dev --no-root
+        run: |
+          groups=""
+          if grep -q '^\[tool.poetry.group.dev' pyproject.toml; then groups="--with dev"; fi
+          # shellcheck disable=SC2086
+          poetry install --sync $groups --no-root
 
       - name: Start postgres
         if: contains(inputs.services, 'postgres')
@@ -92,13 +110,29 @@ jobs:
           docker run -d --name ci-postgres -p 5432:5432 \
             -e POSTGRES_USER="$PG_USER" -e POSTGRES_PASSWORD="$PG_PASSWORD" -e POSTGRES_DB="$PG_DB" \
             --health-cmd "pg_isready -U $PG_USER" --health-interval 5s \
-            --health-timeout 5s --health-retries 10 postgres:16
+            --health-timeout 5s --health-retries 10 "$PG_IMAGE"
+          healthy=0
           for _ in $(seq 1 30); do
-            [ "$(docker inspect -f '{{.State.Health.Status}}' ci-postgres)" = healthy ] && exit 0
+            if [ "$(docker inspect -f '{{.State.Health.Status}}' ci-postgres)" = healthy ]; then
+              healthy=1
+              break
+            fi
             sleep 2
           done
-          docker logs ci-postgres
-          exit 1
+          if [ "$healthy" != 1 ]; then
+            docker logs ci-postgres
+            exit 1
+          fi
+          IFS=',' read -r -a extra_dbs <<< "$PG_EXTRA_DBS"
+          for db in "${extra_dbs[@]}"; do
+            db=$(printf '%s' "$db" | tr -d '[:space:]')
+            [ -z "$db" ] && continue
+            if ! [[ "$db" =~ ^[a-z0-9_]+$ ]]; then
+              echo "::error::Invalid postgres-extra-dbs name (expected [a-z0-9_]+)"
+              exit 1
+            fi
+            docker exec ci-postgres createdb -U "$PG_USER" "$db"
+          done
 
       - name: Start redis
         if: contains(inputs.services, 'redis')
@@ -164,7 +198,11 @@ jobs:
           TEST_PATH: ${{ inputs.test-path }}
           COV_TARGET: ${{ inputs.cov-target }}
           COV_MIN: ${{ inputs.cov-min }}
+          PRE_TEST_COMMAND: ${{ inputs.pre-test-command }}
         run: |
+          if [ -n "$PRE_TEST_COMMAND" ]; then
+            bash -c "$PRE_TEST_COMMAND"
+          fi
           poetry run pytest "$TEST_PATH" \
             --cov="$COV_TARGET" --cov-report=xml:coverage.xml --cov-fail-under="$COV_MIN" \
             --junitxml=junit.xml
