@@ -119,12 +119,11 @@ jobs:
             echo "No mypy config found; skipping"
           fi
 
-      - name: Install extra packages
-        if: inputs.extra-packages != ''
+      - name: Install test packages
         env:
           EXTRA_PACKAGES: ${{ inputs.extra-packages }}
         run: |
-          read -r -a pkgs <<< "$EXTRA_PACKAGES"
+          read -r -a pkgs <<< "pytest-cov $EXTRA_PACKAGES"
           poetry run pip install "${pkgs[@]}"
 
       - name: Export test env
