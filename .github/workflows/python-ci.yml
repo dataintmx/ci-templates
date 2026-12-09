@@ -60,9 +60,14 @@ on:
         description: When false, ruff and mypy are informational (continue-on-error)
         type: boolean
         default: true
+      comment-pr:
+        description: When true on same-repo pull_request events, create or update a PR comment with the test and coverage report (caller needs pull-requests write)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+  pull-requests: write
 
 jobs:
   ci:
@@ -206,6 +211,102 @@ jobs:
           poetry run python -m pytest "$TEST_PATH" \
             --cov="$COV_TARGET" --cov-report=xml:coverage.xml --cov-fail-under="$COV_MIN" \
             --junitxml=junit.xml
+
+      - name: Test and coverage summary
+        if: always()
+        env:
+          REPORT_FILE: ${{ runner.temp }}/python-ci-report.md
+        run: |
+          python3 - <<'PY'
+          import os
+          import xml.etree.ElementTree as ET
+
+          lines = ["<!-- python-ci-report -->", "## Python CI report", ""]
+          failed = []
+          rows = []
+
+          def short(text):
+              parts = (text or "").strip().splitlines()
+              first = parts[0] if parts else ""
+              return first[:200].replace("|", "\\|")
+
+          try:
+              root = ET.parse("junit.xml").getroot()
+              total = passed = fails = skipped = 0
+              elapsed = 0.0
+              for case in root.iter("testcase"):
+                  total += 1
+                  elapsed += float(case.get("time") or 0)
+                  bad = case.find("failure")
+                  if bad is None:
+                      bad = case.find("error")
+                  if bad is not None:
+                      fails += 1
+                      name = "{}::{}".format(case.get("classname", ""), case.get("name", ""))
+                      failed.append((name, short(bad.get("message") or bad.text)))
+                  elif case.find("skipped") is not None:
+                      skipped += 1
+                  else:
+                      passed += 1
+              rows += [
+                  ("Tests", str(total)),
+                  ("Passed", str(passed)),
+                  ("Failed", str(fails)),
+                  ("Skipped", str(skipped)),
+                  ("Time", "{:.2f} s".format(elapsed)),
+              ]
+          except (OSError, ET.ParseError, ValueError):
+              rows.append(("Tests", "sin datos"))
+
+          try:
+              rate = float(ET.parse("coverage.xml").getroot().get("line-rate"))
+              rows.append(("Coverage", "{:.1f}%".format(rate * 100)))
+          except (OSError, ET.ParseError, TypeError, ValueError):
+              rows.append(("Coverage", "sin datos"))
+
+          lines += ["| Metric | Value |", "| --- | --- |"]
+          lines += ["| {} | {} |".format(k, v) for k, v in rows]
+          if failed:
+              lines += ["", "### Failed tests (first 10 of {})".format(len(failed)), ""]
+              lines += ["- `{}`: {}".format(n, m) for n, m in failed[:10]]
+
+          report = "\n".join(lines) + "\n"
+          with open(os.environ["REPORT_FILE"], "w") as fh:
+              fh.write(report)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as fh:
+              fh.write(report)
+          PY
+
+      - name: Comment report on PR
+        if: >-
+          always() && inputs.comment-pr && github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository
+        continue-on-error: true
+        uses: actions/github-script@v7
+        env:
+          REPORT_FILE: ${{ runner.temp }}/python-ci-report.md
+        with:
+          script: |
+            const fs = require('fs');
+            const marker = '<!-- python-ci-report -->';
+            if (!fs.existsSync(process.env.REPORT_FILE)) {
+              core.notice('python-ci: no report to comment');
+              return;
+            }
+            const body = fs.readFileSync(process.env.REPORT_FILE, 'utf8');
+            const { owner, repo } = context.repo;
+            const issue_number = context.payload.pull_request.number;
+            try {
+              const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 });
+              const existing = comments.find((c) => c.body && c.body.includes(marker));
+              if (existing) {
+                await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+              } else {
+                await github.rest.issues.createComment({ owner, repo, issue_number, body });
+              }
+            } catch (err) {
+              core.notice(`python-ci: could not comment on the PR (${err.message}); grant pull-requests: write to the caller`);
+            }
 
       - name: Upload reports
         if: always()
