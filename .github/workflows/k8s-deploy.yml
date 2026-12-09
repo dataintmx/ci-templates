@@ -1,0 +1,114 @@
+name: k8s-deploy
+
+on:
+  workflow_call:
+    inputs:
+      cluster:
+        type: string
+        required: true
+      namespace:
+        type: string
+        required: true
+      deployment:
+        type: string
+        required: true
+      container:
+        type: string
+        required: true
+      image:
+        description: Full image reference including tag
+        type: string
+        required: true
+      use-openbao:
+        description: Fetch the DigitalOcean token from OpenBao via GitHub OIDC instead of the secret
+        type: boolean
+        default: false
+      openbao-url:
+        type: string
+        default: ""
+    secrets:
+      DIGITALOCEAN_ACCESS_TOKEN:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy-token:
+    if: ${{ !inputs.use-openbao }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      NS: ${{ inputs.namespace }}
+      CLUSTER: ${{ inputs.cluster }}
+      DEP: ${{ inputs.deployment }}
+      CONTAINER: ${{ inputs.container }}
+      IMAGE: ${{ inputs.image }}
+    steps:
+      - uses: digitalocean/action-doctl@v2
+        with:
+          token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+
+      - name: Save kubeconfig
+        run: doctl kubernetes cluster kubeconfig save --expiry-seconds 600 "$CLUSTER"
+
+      - name: Deploy and verify
+        run: |
+          set -euo pipefail
+          kubectl -n "$NS" set image deployment/"$DEP" "$CONTAINER"="$IMAGE"
+          if ! kubectl -n "$NS" rollout status deployment/"$DEP" --timeout=300s; then
+            kubectl -n "$NS" rollout undo deployment/"$DEP"
+            exit 1
+          fi
+          sleep 30
+          SELECTOR=$(kubectl -n "$NS" get deploy "$DEP" -o jsonpath='{.spec.selector.matchLabels}' | jq -r 'to_entries|map("\(.key)=\(.value)")|join(",")')
+          NOT_READY=$(kubectl -n "$NS" get pods -l "$SELECTOR" -o json | jq --arg image "$IMAGE" '[.items[] | select(.spec.containers[0].image==$image) | select((.status.containerStatuses[0].ready|not) or .status.containerStatuses[0].restartCount>0)] | length')
+          if [ "$NOT_READY" != "0" ]; then
+            kubectl -n "$NS" rollout undo deployment/"$DEP"
+            exit 1
+          fi
+
+  deploy-openbao:
+    if: ${{ inputs.use-openbao }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      NS: ${{ inputs.namespace }}
+      CLUSTER: ${{ inputs.cluster }}
+      DEP: ${{ inputs.deployment }}
+      CONTAINER: ${{ inputs.container }}
+      IMAGE: ${{ inputs.image }}
+    steps:
+      - name: Fetch credentials from OpenBao
+        uses: hashicorp/vault-action@v3
+        with:
+          url: ${{ inputs.openbao-url }}
+          method: jwt
+          role: ci-${{ github.event.repository.name }}-${{ github.ref_name }}
+          secrets: secret/data/common/dockerhub token | DO_TOKEN
+
+      - uses: digitalocean/action-doctl@v2
+        with:
+          token: ${{ env.DO_TOKEN }}
+
+      - name: Save kubeconfig
+        run: doctl kubernetes cluster kubeconfig save --expiry-seconds 600 "$CLUSTER"
+
+      - name: Deploy and verify
+        run: |
+          set -euo pipefail
+          kubectl -n "$NS" set image deployment/"$DEP" "$CONTAINER"="$IMAGE"
+          if ! kubectl -n "$NS" rollout status deployment/"$DEP" --timeout=300s; then
+            kubectl -n "$NS" rollout undo deployment/"$DEP"
+            exit 1
+          fi
+          sleep 30
+          SELECTOR=$(kubectl -n "$NS" get deploy "$DEP" -o jsonpath='{.spec.selector.matchLabels}' | jq -r 'to_entries|map("\(.key)=\(.value)")|join(",")')
+          NOT_READY=$(kubectl -n "$NS" get pods -l "$SELECTOR" -o json | jq --arg image "$IMAGE" '[.items[] | select(.spec.containers[0].image==$image) | select((.status.containerStatuses[0].ready|not) or .status.containerStatuses[0].restartCount>0)] | length')
+          if [ "$NOT_READY" != "0" ]; then
+            kubectl -n "$NS" rollout undo deployment/"$DEP"
+            exit 1
+          fi

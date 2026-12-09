@@ -1,0 +1,52 @@
+name: ci-metrics
+
+on:
+  workflow_call:
+    inputs:
+      artifact-name:
+        description: Artifact with coverage.xml and junit.xml from the same run
+        type: string
+        default: python-ci-reports
+      lint-result:
+        description: Result of the lint job (e.g. needs.ci.result)
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  metrics:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: ${{ inputs.artifact-name }}
+
+      - name: Publish summary
+        env:
+          LINT_RESULT: ${{ inputs.lint-result }}
+        shell: python
+        run: |
+          import os
+          import xml.etree.ElementTree as ET
+
+          rows = []
+          if os.path.exists("coverage.xml"):
+              rate = float(ET.parse("coverage.xml").getroot().get("line-rate", 0))
+              rows.append(("Coverage", f"{rate * 100:.1f}%"))
+          if os.path.exists("junit.xml"):
+              root = ET.parse("junit.xml").getroot()
+              suites = [root] if root.tag == "testsuite" else list(root.iter("testsuite"))
+              total = sum(int(s.get("tests", 0)) for s in suites)
+              failed = sum(int(s.get("failures", 0)) + int(s.get("errors", 0)) for s in suites)
+              skipped = sum(int(s.get("skipped", 0)) for s in suites)
+              rows.append(("Tests", f"{total} total, {failed} failed, {skipped} skipped"))
+          if os.environ["LINT_RESULT"]:
+              rows.append(("Lint", os.environ["LINT_RESULT"]))
+
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+              out.write("## CI metrics\n\n| Metric | Value |\n|---|---|\n")
+              for name, value in rows or [("No reports found", "-")]:
+                  out.write(f"| {name} | {value} |\n")

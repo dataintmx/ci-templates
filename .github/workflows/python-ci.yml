@@ -1,0 +1,125 @@
+name: python-ci
+
+on:
+  workflow_call:
+    inputs:
+      python-version:
+        type: string
+        default: "3.13"
+      services:
+        description: Comma-separated ephemeral services to start (postgres, redis)
+        type: string
+        default: ""
+      test-path:
+        type: string
+        default: tests
+      cov-min:
+        type: number
+        default: 0
+      cov-target:
+        description: Package or path passed to --cov
+        type: string
+        default: src
+      mypy-path:
+        description: Path for mypy; when empty, mypy runs only if the repo has mypy config
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    env:
+      POSTGRES_URL: postgresql://postgres:postgres@localhost:5432/test
+      REDIS_URL: redis://localhost:6379/0
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ inputs.python-version }}
+
+      - name: Reject poetry update
+        run: |
+          if grep -rIn --exclude-dir=.git --exclude-dir=.venv --exclude-dir=node_modules -E 'poetry[[:space:]]+update' . ; then
+            echo "::error::'poetry update' is not allowed; build from the lock file"
+            exit 1
+          fi
+
+      - name: Install poetry
+        run: pipx install poetry
+
+      - name: Verify lock and install main dependencies from the lock
+        run: |
+          poetry check --lock
+          poetry install --sync --only main --no-root
+
+      - name: Install all dependencies from the lock
+        run: poetry install --sync --with dev
+
+      - name: Start postgres
+        if: contains(inputs.services, 'postgres')
+        run: |
+          docker run -d --name ci-postgres -p 5432:5432 \
+            -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=test \
+            --health-cmd "pg_isready -U postgres" --health-interval 5s \
+            --health-timeout 5s --health-retries 10 postgres:16
+          for _ in $(seq 1 30); do
+            [ "$(docker inspect -f '{{.State.Health.Status}}' ci-postgres)" = healthy ] && exit 0
+            sleep 2
+          done
+          docker logs ci-postgres
+          exit 1
+
+      - name: Start redis
+        if: contains(inputs.services, 'redis')
+        run: |
+          docker run -d --name ci-redis -p 6379:6379 \
+            --health-cmd "redis-cli ping" --health-interval 5s \
+            --health-timeout 5s --health-retries 10 redis:7
+          for _ in $(seq 1 30); do
+            [ "$(docker inspect -f '{{.State.Health.Status}}' ci-redis)" = healthy ] && exit 0
+            sleep 2
+          done
+          docker logs ci-redis
+          exit 1
+
+      - name: Ruff check
+        run: poetry run ruff check .
+
+      - name: Ruff format
+        run: poetry run ruff format --check .
+
+      - name: Mypy
+        env:
+          MYPY_PATH_INPUT: ${{ inputs.mypy-path }}
+        run: |
+          if [ -n "$MYPY_PATH_INPUT" ]; then
+            poetry run mypy "$MYPY_PATH_INPUT"
+          elif [ -f mypy.ini ] || [ -f .mypy.ini ] || grep -qE '^\[(tool\.mypy|mypy)\]' pyproject.toml setup.cfg 2>/dev/null; then
+            poetry run mypy .
+          else
+            echo "No mypy config found; skipping"
+          fi
+
+      - name: Pytest
+        env:
+          TEST_PATH: ${{ inputs.test-path }}
+          COV_TARGET: ${{ inputs.cov-target }}
+          COV_MIN: ${{ inputs.cov-min }}
+        run: |
+          poetry run pytest "$TEST_PATH" \
+            --cov="$COV_TARGET" --cov-report=xml:coverage.xml --cov-fail-under="$COV_MIN" \
+            --junitxml=junit.xml
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-ci-reports
+          path: |
+            coverage.xml
+            junit.xml
+          if-no-files-found: warn

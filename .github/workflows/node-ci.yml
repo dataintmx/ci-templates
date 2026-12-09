@@ -1,0 +1,75 @@
+name: node-ci
+
+on:
+  workflow_call:
+    inputs:
+      package-manager:
+        description: bun or npm
+        type: string
+        default: bun
+      node-version:
+        type: string
+        default: "22"
+      bun-version:
+        type: string
+        default: latest
+      tsc-command:
+        type: string
+        default: tsc --noEmit
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    env:
+      PM: ${{ inputs.package-manager }}
+    steps:
+      - name: Validate package manager
+        run: |
+          case "$PM" in bun | npm) ;; *) echo "::error::package-manager must be bun or npm"; exit 1 ;; esac
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: ${{ inputs.package-manager == 'npm' && 'npm' || '' }}
+
+      - uses: oven-sh/setup-bun@v2
+        if: inputs.package-manager == 'bun'
+        with:
+          bun-version: ${{ inputs.bun-version }}
+
+      - name: Install from the lock
+        run: |
+          if [ "$PM" = bun ]; then bun install --frozen-lockfile; else npm ci; fi
+
+      - name: Lint
+        run: |
+          if jq -e '.scripts.lint' package.json >/dev/null; then
+            "$PM" run lint
+          else
+            echo "No lint script; skipping"
+          fi
+
+      - name: Prettier
+        run: |
+          if [ "$PM" = bun ]; then bunx prettier --check .; else npx prettier --check .; fi
+
+      - name: Types
+        env:
+          TSC_COMMAND: ${{ inputs.tsc-command }}
+        run: |
+          if [ "$PM" = bun ]; then bunx $TSC_COMMAND; else npx $TSC_COMMAND; fi
+
+      - name: Tests
+        run: |
+          if jq -e '.scripts.test' package.json >/dev/null; then
+            "$PM" run test
+          elif [ "$PM" = bun ] && [ -n "$(find . -path ./node_modules -prune -o -type f \( -name '*.test.*' -o -name '*.spec.*' \) -print -quit)" ]; then
+            bun test
+          else
+            echo "No tests found; skipping"
+          fi

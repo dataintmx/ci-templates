@@ -1,0 +1,80 @@
+# ci-templates
+
+Reusable GitHub Actions workflows (`on: workflow_call`) for DataInt repos. All run with `contents: read`.
+
+## python-ci
+
+```yaml
+jobs:
+  ci:
+    uses: dataintmx/ci-templates/.github/workflows/python-ci.yml@v1
+    with:
+      python-version: "3.13"
+      services: postgres,redis
+      test-path: tests
+      cov-min: 70
+      mypy-path: src/configs
+```
+
+Runs `poetry check --lock`, `poetry install --sync --only main`, ruff check/format, mypy (only with config or `mypy-path`) and pytest with coverage. Fails if the repo contains `poetry update`. Uploads `coverage.xml` and `junit.xml` as `python-ci-reports`. Services are exposed as `POSTGRES_URL` and `REDIS_URL`.
+
+## node-ci
+
+```yaml
+jobs:
+  ci:
+    uses: dataintmx/ci-templates/.github/workflows/node-ci.yml@v1
+    with:
+      package-manager: bun
+      node-version: "22"
+```
+
+## docker-build
+
+```yaml
+jobs:
+  build:
+    uses: dataintmx/ci-templates/.github/workflows/docker-build.yml@v1
+    with:
+      dockerfile: Dockerfile
+      image: dataintmx/authservice
+      tag-prefix: ${{ github.ref_name == 'main' && 'prod' || 'qa' }}
+      smoke-cmd: python -c "import src.asgi"
+      push: ${{ github.event_name == 'push' }}
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+```
+
+Output `tag` is `<tag-prefix>_<sha7>`.
+
+## k8s-deploy
+
+```yaml
+jobs:
+  deploy:
+    needs: build
+    uses: dataintmx/ci-templates/.github/workflows/k8s-deploy.yml@v1
+    with:
+      cluster: dataint-services-qa
+      namespace: authservice
+      deployment: authservice
+      container: authservice
+      image: dataintmx/authservice:${{ needs.build.outputs.tag }}
+    secrets:
+      DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+```
+
+With `use-openbao: true` and `openbao-url`, credentials come from OpenBao via GitHub OIDC (the caller must grant `id-token: write`). On a failed rollout or unready/restarting pods the deployment is rolled back and the job fails.
+
+## ci-metrics
+
+```yaml
+jobs:
+  metrics:
+    needs: ci
+    if: always()
+    uses: dataintmx/ci-templates/.github/workflows/ci-metrics.yml@v1
+    with:
+      lint-result: ${{ needs.ci.result }}
+```
