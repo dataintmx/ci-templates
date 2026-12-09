@@ -56,6 +56,14 @@ on:
         description: Shell command run from the repo root right before pytest, with test-env exported
         type: string
         default: ""
+      quality:
+        description: When true, measure code duplication (jscpd) and complexity/code smells (ruff) and add them to the report
+        type: boolean
+        default: true
+      quality-paths:
+        description: Paths analysed by the code quality step, space-separated
+        type: string
+        default: src
       lint-blocking:
         description: When false, ruff and mypy are informational (continue-on-error)
         type: boolean
@@ -212,12 +220,59 @@ jobs:
             --cov="$COV_TARGET" --cov-report=xml:coverage.xml --cov-fail-under="$COV_MIN" \
             --junitxml=junit.xml
 
+      - name: Code quality
+        if: always() && inputs.quality
+        continue-on-error: ${{ !inputs.lint-blocking }}
+        env:
+          QUALITY_PATHS: ${{ inputs.quality-paths }}
+        run: |
+          mkdir -p quality
+          read -r -a paths <<< "$QUALITY_PATHS"
+          npx --yes jscpd@4.0.5 "${paths[@]}" \
+            --reporters json --output quality --min-tokens 50 --min-lines 5 \
+            --ignore "**/tests/**,**/migrations/**,**/node_modules/**,**/.venv/**,**/alembic/**" || true
+          pipx run --spec "ruff>=0.8" ruff check --select C90,PLR,SIM,B,RET --output-format json --exit-zero "${paths[@]}" > quality/ruff-smells.json
+          python3 - <<'PY'
+          import json
+
+          with open("quality/jscpd-report.json") as fh:
+              total = json.load(fh)["statistics"]["total"]
+          with open("quality/ruff-smells.json") as fh:
+              findings = json.load(fh)
+
+          by_rule = {"C901": 0, "PLR": 0, "SIM": 0, "B": 0, "RET": 0}
+          for item in findings:
+              code = item.get("code") or ""
+              if code == "C901":
+                  by_rule["C901"] += 1
+              elif code.startswith("PLR"):
+                  by_rule["PLR"] += 1
+              elif code.startswith("SIM"):
+                  by_rule["SIM"] += 1
+              elif code.startswith("RET"):
+                  by_rule["RET"] += 1
+              elif code.startswith("B"):
+                  by_rule["B"] += 1
+
+          result = {
+              "duplication_percent": total.get("percentage", 0),
+              "duplication_clones": total.get("clones", 0),
+              "smells_total": len(findings),
+              "smells_by_rule": by_rule,
+          }
+          with open("quality/quality.json", "w") as fh:
+              json.dump(result, fh, indent=2)
+          PY
+
       - name: Test and coverage summary
         if: always()
         env:
           REPORT_FILE: ${{ runner.temp }}/python-ci-report.md
+          QUALITY_ENABLED: ${{ inputs.quality }}
         run: |
           python3 - <<'PY'
+          import collections
+          import json
           import os
           import xml.etree.ElementTree as ET
 
@@ -270,6 +325,32 @@ jobs:
               lines += ["", "### Failed tests (first 10 of {})".format(len(failed)), ""]
               lines += ["- `{}`: {}".format(n, m) for n, m in failed[:10]]
 
+          if os.environ.get("QUALITY_ENABLED") == "true":
+              lines += ["", "### Code quality", ""]
+              try:
+                  with open("quality/quality.json") as fh:
+                      quality = json.load(fh)
+                  with open("quality/ruff-smells.json") as fh:
+                      smells = json.load(fh)
+                  by_rule = quality["smells_by_rule"]
+                  lines += ["| Metric | Value |", "| --- | --- |"]
+                  lines += [
+                      "| Duplication | {}% |".format(quality["duplication_percent"]),
+                      "| Clones | {} |".format(quality["duplication_clones"]),
+                      "| Smells | {} |".format(quality["smells_total"]),
+                      "| Smells by rule | {} |".format(
+                          ", ".join("{} {}".format(k, v) for k, v in by_rule.items())
+                      ),
+                  ]
+                  top = collections.Counter(
+                      (s.get("code") or "?", short(s.get("message"))) for s in smells
+                  ).most_common(5)
+                  if top:
+                      lines += ["", "Top repeated findings:", ""]
+                      lines += ["- `{}` x{}: {}".format(c, n, m) for (c, m), n in top]
+              except (OSError, ValueError, KeyError):
+                  lines.append("sin datos")
+
           report = "\n".join(lines) + "\n"
           with open(os.environ["REPORT_FILE"], "w") as fh:
               fh.write(report)
@@ -316,4 +397,5 @@ jobs:
           path: |
             coverage.xml
             junit.xml
+            quality/quality.json
           if-no-files-found: warn

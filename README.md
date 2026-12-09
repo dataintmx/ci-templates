@@ -30,6 +30,8 @@ jobs:
 - `pre-test-command` (string, default `""`): shell command run from the repo root right before pytest, with `test-env` already exported (e.g. `bash tests/fixtures/db/load.sh`). Passed via an environment variable and run with `bash -c`.
 - `test-env` (string, default `""`): lines `CLAVE=valor` with non-secret test values, written to `$GITHUB_ENV` before the tests. Each line must match `CLAVE=valor` with `CLAVE` in `[A-Z0-9_]`; empty lines are ignored.
 - `extra-packages` (string, default `""`): extra pip packages for the tests, space-separated, installed with `pip install`.
+- `quality` (boolean, default `true`): runs the `Code quality` step (always, `continue-on-error` while `lint-blocking` is `false`) with two open-source tools and no external services: `jscpd@4.0.5` for duplication (`--min-tokens 50 --min-lines 5`, ignoring tests, migrations, `node_modules`, `.venv` and `alembic`) and `ruff check --select C90,PLR,SIM,B,RET --exit-zero` for complexity and code smells (informational only). Writes `quality/quality.json` with `duplication_percent`, `duplication_clones`, `smells_total` and `smells_by_rule` (`C901`, `PLR`, `SIM`, `B`, `RET`), uploaded in `python-ci-reports`; the job summary and PR comment get a "Code quality" section (duplication %, clones, smells and the 5 most repeated findings).
+- `quality-paths` (string, default `src`): space-separated paths analysed by the code quality step; set it to the same value as `cov-target` when that is not `src`.
 - `lint-blocking` (boolean, default `true`): when `false`, ruff and mypy run with `continue-on-error` (informational mode).
 - `comment-pr` (boolean, default `false`): on same-repo `pull_request` events, creates or updates (marker `<!-- python-ci-report -->`) a PR comment with the test and coverage report. If the token lacks permission (forks, Dependabot) the step only emits a notice and does not fail the job.
 
@@ -47,7 +49,7 @@ jobs:
       comment-pr: true
 ```
 
-Runs `poetry check --lock`, `poetry install --sync --only main`, ruff check/format, mypy (only with config or `mypy-path`) and pytest with coverage. Fails if the repo contains `poetry update`. Uploads `coverage.xml` and `junit.xml` as `python-ci-reports`. Services are exposed as `POSTGRES_URL` and `REDIS_URL`.
+Runs `poetry check --lock`, `poetry install --sync --only main`, ruff check/format, mypy (only with config or `mypy-path`) and pytest with coverage. Fails if the repo contains `poetry update`. Uploads `coverage.xml`, `junit.xml` and `quality/quality.json` as `python-ci-reports`. Services are exposed as `POSTGRES_URL` and `REDIS_URL`.
 
 ## node-ci
 
