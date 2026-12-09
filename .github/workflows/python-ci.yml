@@ -69,7 +69,7 @@ jobs:
           poetry install --sync --only main --no-root
 
       - name: Install all dependencies from the lock
-        run: poetry install --sync --with dev
+        run: poetry install --sync --with dev --no-root
 
       - name: Start postgres
         if: contains(inputs.services, 'postgres')
