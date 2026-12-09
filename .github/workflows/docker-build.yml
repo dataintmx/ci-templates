@@ -21,6 +21,14 @@ on:
         description: Command run inside the built image; skipped when empty
         type: string
         default: ""
+      smoke-env:
+        description: Non-secret variables for the smoke command, one KEY=VALUE per line
+        type: string
+        default: ""
+      latest-tag:
+        description: Optional extra tag pushed with the same image, e.g. qa_latest
+        type: string
+        default: ""
       build-args:
         description: Non-secret build args, one KEY=VALUE per line
         type: string
@@ -74,7 +82,11 @@ jobs:
         env:
           IMAGE_REF: ${{ inputs.image }}:${{ steps.meta.outputs.tag }}
           SMOKE_CMD: ${{ inputs.smoke-cmd }}
-        run: docker run --rm "$IMAGE_REF" sh -c "$SMOKE_CMD"
+          SMOKE_ENV: ${{ inputs.smoke-env }}
+        run: |
+          envfile="$RUNNER_TEMP/smoke.env"
+          printf '%s\n' "$SMOKE_ENV" | grep -E '^[A-Za-z_][A-Za-z0-9_]*=' > "$envfile" || : > "$envfile"
+          docker run --rm --env-file "$envfile" "$IMAGE_REF" sh -c "$SMOKE_CMD"
 
       - name: Log in to Docker Hub
         if: inputs.push
@@ -91,5 +103,7 @@ jobs:
           file: ${{ inputs.dockerfile }}
           build-args: ${{ inputs.build-args }}
           push: true
-          tags: ${{ inputs.image }}:${{ steps.meta.outputs.tag }}
+          tags: |
+            ${{ inputs.image }}:${{ steps.meta.outputs.tag }}
+            ${{ inputs.latest-tag != '' && format('{0}:{1}', inputs.image, inputs.latest-tag) || '' }}
           cache-from: type=gha
