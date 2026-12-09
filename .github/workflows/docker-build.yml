@@ -25,6 +25,13 @@ on:
         description: Non-secret variables for the smoke command, one KEY=VALUE per line
         type: string
         default: ""
+      smoke-http-path:
+        description: When set, run the image, publish smoke-http-port and require HTTP 200 on this path (web apps)
+        type: string
+        default: ""
+      smoke-http-port:
+        type: string
+        default: "3000"
       latest-tag:
         description: Optional extra tag pushed with the same image, e.g. qa_latest
         type: string
@@ -37,6 +44,9 @@ on:
         type: boolean
         default: false
     secrets:
+      BUILD_ARGS_SECRET:
+        description: Extra build args, one KEY=VALUE per line, built from the caller's secrets
+        required: false
       DOCKERHUB_USERNAME:
         required: false
       DOCKERHUB_TOKEN:
@@ -70,7 +80,9 @@ jobs:
         with:
           context: ${{ inputs.context }}
           file: ${{ inputs.dockerfile }}
-          build-args: ${{ inputs.build-args }}
+          build-args: |
+            ${{ inputs.build-args }}
+            ${{ secrets.BUILD_ARGS_SECRET }}
           load: true
           push: false
           tags: ${{ inputs.image }}:${{ steps.meta.outputs.tag }}
@@ -88,6 +100,19 @@ jobs:
           printf '%s\n' "$SMOKE_ENV" | grep -E '^[A-Za-z_][A-Za-z0-9_]*=' > "$envfile" || : > "$envfile"
           docker run --rm --env-file "$envfile" "$IMAGE_REF" sh -c "$SMOKE_CMD"
 
+      - name: Smoke over HTTP
+        if: inputs.smoke-http-path != ''
+        env:
+          IMAGE_REF: ${{ inputs.image }}:${{ steps.meta.outputs.tag }}
+          SMOKE_PATH: ${{ inputs.smoke-http-path }}
+          SMOKE_PORT: ${{ inputs.smoke-http-port }}
+        run: |
+          docker run -d --name smoke -p "127.0.0.1:${SMOKE_PORT}:${SMOKE_PORT}" "$IMAGE_REF"
+          for _ in $(seq 1 30); do curl -sf -o /dev/null "http://127.0.0.1:${SMOKE_PORT}${SMOKE_PATH}" && break; sleep 2; done
+          code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${SMOKE_PORT}${SMOKE_PATH}")"
+          docker rm -f smoke >/dev/null
+          test "$code" = "200"
+
       - name: Log in to Docker Hub
         if: inputs.push
         uses: docker/login-action@v3
@@ -101,7 +126,9 @@ jobs:
         with:
           context: ${{ inputs.context }}
           file: ${{ inputs.dockerfile }}
-          build-args: ${{ inputs.build-args }}
+          build-args: |
+            ${{ inputs.build-args }}
+            ${{ secrets.BUILD_ARGS_SECRET }}
           push: true
           tags: |
             ${{ inputs.image }}:${{ steps.meta.outputs.tag }}
