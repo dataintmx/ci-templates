@@ -10,6 +10,18 @@ on:
         description: Comma-separated ephemeral services to start (postgres, redis)
         type: string
         default: ""
+      postgres-user:
+        description: User of the ephemeral Postgres
+        type: string
+        default: postgres
+      postgres-password:
+        description: Non-secret test password of the ephemeral Postgres
+        type: string
+        default: postgres
+      postgres-db:
+        description: Database of the ephemeral Postgres
+        type: string
+        default: test
       test-path:
         type: string
         default: tests
@@ -44,7 +56,10 @@ jobs:
   ci:
     runs-on: ubuntu-latest
     env:
-      POSTGRES_URL: postgresql://postgres:postgres@localhost:5432/test
+      POSTGRES_URL: postgresql://${{ inputs.postgres-user }}:${{ inputs.postgres-password }}@localhost:5432/${{ inputs.postgres-db }}
+      PG_USER: ${{ inputs.postgres-user }}
+      PG_PASSWORD: ${{ inputs.postgres-password }}
+      PG_DB: ${{ inputs.postgres-db }}
       REDIS_URL: redis://localhost:6379/0
     steps:
       - uses: actions/checkout@v4
@@ -75,8 +90,8 @@ jobs:
         if: contains(inputs.services, 'postgres')
         run: |
           docker run -d --name ci-postgres -p 5432:5432 \
-            -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=test \
-            --health-cmd "pg_isready -U postgres" --health-interval 5s \
+            -e POSTGRES_USER="$PG_USER" -e POSTGRES_PASSWORD="$PG_PASSWORD" -e POSTGRES_DB="$PG_DB" \
+            --health-cmd "pg_isready -U $PG_USER" --health-interval 5s \
             --health-timeout 5s --health-retries 10 postgres:16
           for _ in $(seq 1 30); do
             [ "$(docker inspect -f '{{.State.Health.Status}}' ci-postgres)" = healthy ] && exit 0
