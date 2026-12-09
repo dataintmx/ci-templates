@@ -24,6 +24,18 @@ on:
         description: Path for mypy; when empty, mypy runs only if the repo has mypy config
         type: string
         default: ""
+      test-env:
+        description: Non-secret test variables, one CLAVE=valor per line, written to GITHUB_ENV before the tests
+        type: string
+        default: ""
+      extra-packages:
+        description: Additional pip packages for the tests, space-separated
+        type: string
+        default: ""
+      lint-blocking:
+        description: When false, ruff and mypy are informational (continue-on-error)
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -87,12 +99,15 @@ jobs:
           exit 1
 
       - name: Ruff check
+        continue-on-error: ${{ !inputs.lint-blocking }}
         run: poetry run ruff check .
 
       - name: Ruff format
+        continue-on-error: ${{ !inputs.lint-blocking }}
         run: poetry run ruff format --check .
 
       - name: Mypy
+        continue-on-error: ${{ !inputs.lint-blocking }}
         env:
           MYPY_PATH_INPUT: ${{ inputs.mypy-path }}
         run: |
@@ -103,6 +118,32 @@ jobs:
           else
             echo "No mypy config found; skipping"
           fi
+
+      - name: Install extra packages
+        if: inputs.extra-packages != ''
+        env:
+          EXTRA_PACKAGES: ${{ inputs.extra-packages }}
+        run: |
+          read -r -a pkgs <<< "$EXTRA_PACKAGES"
+          poetry run pip install "${pkgs[@]}"
+
+      - name: Export test env
+        if: inputs.test-env != ''
+        env:
+          TEST_ENV: ${{ inputs.test-env }}
+        run: |
+          pattern='^[A-Z0-9_]+='
+          while IFS= read -r line || [ -n "$line" ]; do
+            line=$(printf '%s' "$line" | tr -d '\r')
+            if [ -z "$(printf '%s' "$line" | tr -d '[:space:]')" ]; then
+              continue
+            fi
+            if ! [[ "$line" =~ $pattern ]]; then
+              echo "::error::Invalid test-env line (expected CLAVE=valor with CLAVE in [A-Z0-9_])"
+              exit 1
+            fi
+            echo "$line" >> "$GITHUB_ENV"
+          done <<< "$TEST_ENV"
 
       - name: Pytest
         env:
