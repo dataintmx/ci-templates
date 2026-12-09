@@ -203,7 +203,7 @@ jobs:
           if [ -n "$PRE_TEST_COMMAND" ]; then
             bash -c "$PRE_TEST_COMMAND"
           fi
-          poetry run pytest "$TEST_PATH" \
+          poetry run python -m pytest "$TEST_PATH" \
             --cov="$COV_TARGET" --cov-report=xml:coverage.xml --cov-fail-under="$COV_MIN" \
             --junitxml=junit.xml
 
