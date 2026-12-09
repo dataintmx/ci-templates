@@ -62,6 +62,7 @@ jobs:
         env:
           TSC_COMMAND: ${{ inputs.tsc-command }}
         run: |
+          # shellcheck disable=SC2086
           if [ "$PM" = bun ]; then bunx $TSC_COMMAND; else npx $TSC_COMMAND; fi
 
       - name: Tests
