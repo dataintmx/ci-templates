@@ -81,7 +81,7 @@ jobs:
 
 Output `tag` is `<tag-prefix>_<sha7>`.
 
-Optional secrets: `BUILD_ARGS_SECRET` (build args) and `BUILD_SECRETS` (BuildKit secrets for `RUN --mount=type=secret`), both one `KEY=value` or `id=value` per line, e.g. `BUILD_SECRETS: github_token=${{ secrets.MY_TOKEN }}`.
+Optional secrets: `BUILD_ARGS_SECRET` (build args) and `BUILD_SECRETS` (BuildKit secrets for `RUN --mount=type=secret`), both one `KEY=value` or `id=value` per line, e.g. `BUILD_SECRETS: github_token=${{ secrets.MY_TOKEN }}`. `SUBMODULE_DEPLOY_KEY` is an SSH deploy key used to fetch private submodules after checkout (skipped when empty).
 
 ## k8s-deploy
 

@@ -50,6 +50,9 @@ on:
       BUILD_SECRETS:
         description: BuildKit secrets mounted with RUN --mount=type=secret, one id=value per line, built from the caller's secrets
         required: false
+      SUBMODULE_DEPLOY_KEY:
+        description: SSH deploy key (private key) with read access to private submodules; they are fetched after checkout when set
+        required: false
       DOCKERHUB_USERNAME:
         required: false
       DOCKERHUB_TOKEN:
@@ -69,6 +72,18 @@ jobs:
       tag: ${{ steps.meta.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Fetch private submodules
+        env:
+          SUBMODULE_DEPLOY_KEY: ${{ secrets.SUBMODULE_DEPLOY_KEY }}
+        run: |
+          [ -n "$SUBMODULE_DEPLOY_KEY" ] || exit 0
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SUBMODULE_DEPLOY_KEY" > ~/.ssh/submodule_key
+          chmod 600 ~/.ssh/submodule_key
+          ssh-keyscan -t ed25519 github.com >> ~/.ssh/known_hosts 2>/dev/null
+          GIT_SSH_COMMAND="ssh -i ~/.ssh/submodule_key -o IdentitiesOnly=yes" git -c url."git@github.com:".insteadOf="https://github.com/" submodule update --init --recursive
+          rm -f ~/.ssh/submodule_key
 
       - name: Compute tag
         id: meta
