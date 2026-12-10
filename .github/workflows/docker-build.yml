@@ -82,7 +82,7 @@ jobs:
           printf '%s\n' "$SUBMODULE_DEPLOY_KEY" > ~/.ssh/submodule_key
           chmod 600 ~/.ssh/submodule_key
           ssh-keyscan -t ed25519 github.com >> ~/.ssh/known_hosts 2>/dev/null
-          GIT_SSH_COMMAND="ssh -i ~/.ssh/submodule_key -o IdentitiesOnly=yes" git -c url."git@github.com:".insteadOf="https://github.com/" submodule update --init --recursive
+          GIT_SSH_COMMAND="ssh -i ~/.ssh/submodule_key -o IdentitiesOnly=yes" git -c 'url.git@github.com:.insteadOf=https://github.com/' submodule update --init --recursive
           rm -f ~/.ssh/submodule_key
 
       - name: Compute tag
