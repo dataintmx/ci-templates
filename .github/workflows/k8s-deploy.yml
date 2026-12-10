@@ -20,6 +20,10 @@ on:
         description: Full image reference including tag
         type: string
         required: true
+      rollout-timeout:
+        description: Time to wait for the rollout before rolling back, e.g. 300s; raise it for pods with a long graceful shutdown
+        type: string
+        default: 300s
       use-openbao:
         description: Fetch the DigitalOcean token from OpenBao via GitHub OIDC instead of the secret
         type: boolean
@@ -46,6 +50,7 @@ jobs:
       DEP: ${{ inputs.deployment }}
       CONTAINER: ${{ inputs.container }}
       IMAGE: ${{ inputs.image }}
+      ROLLOUT_TIMEOUT: ${{ inputs.rollout-timeout }}
     steps:
       - uses: digitalocean/action-doctl@v2
         with:
@@ -61,7 +66,7 @@ jobs:
           # shellcheck disable=SC2086
           for c in $CONTAINER; do args+=("$c=$IMAGE"); done
           kubectl -n "$NS" set image deployment/"$DEP" "${args[@]}"
-          if ! kubectl -n "$NS" rollout status deployment/"$DEP" --timeout=300s; then
+          if ! kubectl -n "$NS" rollout status deployment/"$DEP" --timeout="$ROLLOUT_TIMEOUT"; then
             kubectl -n "$NS" rollout undo deployment/"$DEP"
             exit 1
           fi
@@ -85,6 +90,7 @@ jobs:
       DEP: ${{ inputs.deployment }}
       CONTAINER: ${{ inputs.container }}
       IMAGE: ${{ inputs.image }}
+      ROLLOUT_TIMEOUT: ${{ inputs.rollout-timeout }}
     steps:
       - name: Fetch credentials from OpenBao
         uses: hashicorp/vault-action@v3
@@ -108,7 +114,7 @@ jobs:
           # shellcheck disable=SC2086
           for c in $CONTAINER; do args+=("$c=$IMAGE"); done
           kubectl -n "$NS" set image deployment/"$DEP" "${args[@]}"
-          if ! kubectl -n "$NS" rollout status deployment/"$DEP" --timeout=300s; then
+          if ! kubectl -n "$NS" rollout status deployment/"$DEP" --timeout="$ROLLOUT_TIMEOUT"; then
             kubectl -n "$NS" rollout undo deployment/"$DEP"
             exit 1
           fi

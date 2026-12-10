@@ -96,6 +96,7 @@ jobs:
       deployment: authservice
       container: authservice
       image: dataintmx/authservice:${{ needs.build.outputs.tag }}
+      rollout-timeout: 300s
     secrets:
       DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
 ```
