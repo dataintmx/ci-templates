@@ -47,6 +47,9 @@ on:
       BUILD_ARGS_SECRET:
         description: Extra build args, one KEY=VALUE per line, built from the caller's secrets
         required: false
+      BUILD_SECRETS:
+        description: BuildKit secrets mounted with RUN --mount=type=secret, one id=value per line, built from the caller's secrets
+        required: false
       DOCKERHUB_USERNAME:
         required: false
       DOCKERHUB_TOKEN:
@@ -83,6 +86,7 @@ jobs:
           build-args: |
             ${{ inputs.build-args }}
             ${{ secrets.BUILD_ARGS_SECRET }}
+          secrets: ${{ secrets.BUILD_SECRETS }}
           load: true
           push: false
           tags: ${{ inputs.image }}:${{ steps.meta.outputs.tag }}
@@ -129,6 +133,7 @@ jobs:
           build-args: |
             ${{ inputs.build-args }}
             ${{ secrets.BUILD_ARGS_SECRET }}
+          secrets: ${{ secrets.BUILD_SECRETS }}
           push: true
           tags: |
             ${{ inputs.image }}:${{ steps.meta.outputs.tag }}
